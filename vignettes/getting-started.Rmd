@@ -1,0 +1,278 @@
+---
+title: "Getting started with CWTR"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started with CWTR}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+library(CWTR)
+```
+
+# From a study to a treatment rule
+
+Suppose a clinic chooses whether to adopt a program for all its patients. The decision can depend on clinic characteristics and summaries of its patients' baseline characteristics. The treatment rule must return one recommendation for the whole clinic. CWTR learns this kind of rule from clusters receiving one of two treatments.
+
+A complete analysis has three parts. First choose how outcomes contribute to the population target. Next use development clusters to learn a treatment rule. Finally evaluate that rule on independent clusters. This vignette illustrates each part using simulated data.
+
+# Prepare one row per cluster
+
+Start with a randomized study containing 180 clusters.
+
+```{r simulate}
+study <- cwtr_simulate(n_clusters = 180, design = "randomized", seed = 42)
+head(study$clusters[c("id", "n", "treatment", "outcome", "x1", "x2")])
+```
+
+The `clusters` table has one row per cluster. `outcome` is the within-cluster mean outcome, `treatment` is the common observed treatment, and `n` is cluster size. `x1` and `x2` are baseline predictors. The `members` table keeps the simulated member observations.
+
+If your data already have one row per cluster, use that table directly. If they have one row per member, `cwtr_aggregate()` computes the cluster outcome means and sizes and retains the requested baseline covariates.
+
+```{r aggregate}
+clusters <- cwtr_aggregate(
+  study$members,
+  cluster = "id",
+  treatment = "treatment",
+  outcome = "outcome",
+  cluster_covariates = c("x1", "x2")
+)
+head(clusters)
+```
+
+Each requested cluster covariate must be constant within its cluster. To include member characteristics, pass their names through `member_covariates`. With the default `summaries = c("mean", "sd")`, a member covariate named `age` becomes `age_mean` and `age_sd`. These summaries describe the cluster's baseline composition while preserving a common decision.
+
+Use variables measured before treatment. Outcome means should describe the population of members specified by the study. When recruitment or cluster size changes after treatment, the population target requires a design-specific identification argument.
+
+# Reserve independent clusters for evaluation
+
+The split must keep all observations from a cluster together. On a table with one row per cluster, this is a split of the rows. Keep cluster identifiers unique across the study so the package can detect overlap between training and evaluation data.
+
+```{r split}
+split <- cwtr_split(clusters, cluster = "id", proportion = 0.7, seed = 42)
+nrow(split$train)
+nrow(split$test)
+```
+
+Use the training data to develop the rule, select features, and choose tuning parameters. Keep the test data for evaluating the resulting rule. If you use a validation set to choose among several rules, reserve a further evaluation set for the final value interval.
+
+# Fit ODRL with a small tree
+
+In this randomized study, the known chance of receiving treatment 1 is one half. Supplying that probability preserves the study's assignment information.
+
+```{r fit}
+fit <- cwtr(
+  outcome ~ x1 + x2,
+  data = split$train,
+  treatment = "treatment",
+  cluster = "id",
+  method = "ODRL",
+  learner = "tree",
+  propensity = 0.5,
+  folds = 5,
+  control = cwtr_control(tree_depth = 2, min_leaf = 5, seed = 42)
+)
+summary(fit)
+```
+
+The formula specifies the cluster mean outcome and the features available to the treatment rule. `method = "ODRL"` selects orthogonal double residual learning. It combines the residual of treatment with the residual of the cluster outcome. `learner = "tree"` makes the final rule a small decision tree. The default outcome nuisance model is a linear regression fitted outside each cluster's nuisance fold.
+
+The tree searches its candidate cutpoints up to the requested depth, which can be at most two. `max_cuts` controls how many cutpoints per feature are retained at each node. `max_cuts = Inf` considers all available cutpoints and can increase computation substantially. `min_leaf` controls the minimum number of clusters in a leaf produced by a split.
+
+# Make common treatment recommendations
+
+```{r predict}
+recommendation <- predict(fit, newdata = split$test)
+head(data.frame(
+  id = split$test$id,
+  observed = split$test$treatment,
+  recommended = recommendation
+))
+```
+
+Each returned label applies to the whole cluster. Prediction uses the feature columns in the policy formula. Observed treatment and outcome are needed for evaluating a rule, but they are not decision features.
+
+```{r prediction-types}
+head(predict(fit, split$test, type = "action"))
+head(predict(fit, split$test, type = "score"))
+```
+
+`type = "action"` returns internal actions `-1` and `+1`. `type = "score"` returns the decision function, with nonnegative values assigned to `+1`. Scores indicate the direction of the recommendation. They are not treatment probabilities or estimated treatment effects.
+
+For named treatments, state which label corresponds to `+1`.
+
+```{r labels}
+labelled <- split$train
+labelled$treatment <- ifelse(labelled$treatment == 1, "program", "usual care")
+
+fit_labelled <- cwtr(
+  outcome ~ x1 + x2,
+  data = labelled,
+  positive = "program",
+  propensity = 0.5,
+  method = "ODRL"
+)
+head(predict(fit_labelled, split$test))
+```
+
+The `propensity` always refers to the chance of receiving the `positive` treatment. The label `positive` defines coding; `maximize` defines whether larger outcomes are better. For an outcome such as symptom burden, set `maximize = FALSE`. Evaluation continues to report outcomes on their original scale, so smaller values then indicate a better rule.
+
+# Evaluate policy value
+
+The value of a rule is the mean outcome that would result if the target population followed its recommendations. CWTR estimates it using the test clusters and reports cluster-level uncertainty.
+
+```{r evaluate}
+value <- cwtr_value(
+  fit,
+  newdata = split$test,
+  treatment = "treatment",
+  outcome = "outcome",
+  propensity = 0.5,
+  method = "AIPW"
+)
+value
+```
+
+The evaluation method can differ from the learning method. Here ODRL learns the rule and AIPW estimates its value. AIPW combines predicted outcomes under each treatment with inverse weighted residuals from clusters whose observed treatment agrees with the recommendation.
+
+The interval treats the learned rule as fixed conditional on its training data and uses independent evaluation clusters. Cross-fitting nuisance regressions within the training sample does not make that sample independent of the selected rule. The usual value interval therefore requires the separate evaluation step used here. Its large-sample validity also depends on positivity, suitable nuisance estimation, and adequate moments. For matched or fixed-count randomization, inference must account for dependence in the assignment design.
+
+# Choose cluster or individual welfare
+
+With `target = "cluster"`, each cluster contributes equally to the target. With `target = "individual"`, each cluster's mean receives a weight equal to its size. A cluster of 20 members therefore contributes twice as much as a cluster of 10 members to the individual target.
+
+```{r individual-target}
+fit_individual <- cwtr(
+  outcome ~ x1 + x2,
+  data = split$train,
+  method = "AIPW",
+  propensity = 0.5,
+  target = "individual",
+  size = "n"
+)
+
+cwtr_value(
+  fit_individual,
+  newdata = split$test,
+  propensity = 0.5,
+  target = "individual",
+  size = "n"
+)
+```
+
+The fitting and evaluation targets are separate arguments. This makes it possible to examine a rule under more than one population target. For a prespecified weighted population, use nonnegative baseline weights through `weights` with `target = "cluster"`. The weights can be a column name or a numeric vector aligned with the data. At least one weight must be positive. Multiplying all weights by the same positive constant leaves the normalized target unchanged.
+
+# Compare the three direct learners
+
+Use the same feature formula, policy learner, and nuisance folds to focus a comparison on the score construction.
+
+```{r compare}
+set.seed(51)
+fold_id <- sample(rep(1:5, length.out = nrow(split$train)))
+methods <- c("IPW", "ODRL", "AIPW")
+
+fits <- setNames(lapply(methods, function(method) {
+  cwtr(
+    outcome ~ x1 + x2,
+    data = split$train,
+    method = method,
+    learner = "tree",
+    propensity = 0.5,
+    fold_id = fold_id
+  )
+}), methods)
+
+sapply(fits, function(object) mean(predict(object, split$test) == 1))
+```
+
+IPW uses observed outcomes weighted by inverse treatment probabilities. AIPW adds treatment-specific outcome predictions. ODRL uses treatment and outcome residuals. The methods vignette explains their score formulas and the distinction between the population target and the overlap weighting introduced by ODRL.
+
+# Use richer nuisance predictions
+
+The policy features and nuisance features serve different purposes. The policy features describe the information used to make a decision. Nuisance models adjust for assignment and predict outcomes. You can use a richer nuisance specification without making the final policy more complicated.
+
+```{r richer-nuisance}
+fit_adjusted <- cwtr(
+  outcome ~ x1 + x2,
+  data = split$train,
+  method = "AIPW",
+  propensity = 0.5,
+  nuisance_formula = ~ x1 + x2 + I(x1^2) + x1:x2 + n
+)
+```
+
+When assignment probabilities are unknown, omit `propensity` to estimate a logistic regression within each nuisance training fold. The outcome regressions remain linear models under the supplied nuisance formula. In observational data, the baseline information used for nuisance fitting must support the assumption of no unmeasured confounding. Examine treatment overlap alongside predictive fit.
+
+You can also supply predictions from any external regression tool. Each prediction should come from a model fitted without that cluster. The following example constructs held-out arm means for a randomized study using base R.
+
+```{r external-nuisance}
+training <- split$train
+mu1 <- mu0 <- rep(NA_real_, nrow(training))
+
+for (fold in sort(unique(fold_id))) {
+  held_out <- fold_id == fold
+  nuisance_train <- training[!held_out, ]
+  regression1 <- lm(
+    outcome ~ x1 + x2 + n,
+    data = nuisance_train[nuisance_train$treatment == 1, ]
+  )
+  regression0 <- lm(
+    outcome ~ x1 + x2 + n,
+    data = nuisance_train[nuisance_train$treatment != 1, ]
+  )
+  mu1[held_out] <- predict(regression1, newdata = training[held_out, ])
+  mu0[held_out] <- predict(regression0, newdata = training[held_out, ])
+}
+
+external <- cwtr_nuisance(
+  mu1 = mu1,
+  mu0 = mu0,
+  fold_id = fold_id,
+  out_of_fold = TRUE
+)
+
+fit_external <- cwtr(
+  outcome ~ x1 + x2,
+  data = training,
+  method = "AIPW",
+  propensity = 0.5,
+  nuisance = external,
+  fold_id = fold_id
+)
+```
+
+Keep prediction vectors in the same row order as the data. `out_of_fold = TRUE` records how the predictions were constructed; the package cannot verify the training history of an external model. For observational assignment, supply external estimated probabilities through `cwtr_nuisance(pi = ...)` so they are treated as estimated. Reserve the `propensity` argument for known design probabilities.
+
+For ODRL, supply a held-out marginal outcome prediction through `m`. In observational studies, this is the mean outcome conditional on baseline information across observed treatments. In a randomized study with known assignment, an alternative center is available from the arm means, as described in the methods vignette.
+
+# Choose a policy representation
+
+A tree gives a short sequence of threshold decisions. A kernel rule allows a smooth decision boundary. A linear rule uses an affine score, and a neural rule allows a flexible nonlinear boundary.
+
+```{r kernel}
+fit_kernel <- cwtr(
+  outcome ~ x1 + x2,
+  data = training,
+  method = "ODRL",
+  learner = "kernel",
+  propensity = 0.5,
+  control = cwtr_control(bandwidth = 1)
+)
+head(predict(fit_kernel, split$test))
+```
+
+Kernel fitting standardizes features using the training data. The `bandwidth` multiplies the median positive pairwise distance between standardized training profiles. Smaller values allow more local variation. Choose the bandwidth using development data before final evaluation.
+
+For `learner = "linear"`, one-feature rules use threshold enumeration. Multi-feature affine rules use the optional `highs` mixed integer solver. The solver's coefficient bounds, margin, time limit, and optimality gap determine the numerical search and its certificate. For `learner = "neural"`, the bounded output is fitted by penalized numerical optimization with multiple starts, and the result is a local numerical solution. Review optimization diagnostics when selecting a model.
+
+# Reproduce the analysis
+
+Set the simulation, split, and control seeds explicitly. Save the fitted object with `saveRDS()` and reload it with `readRDS()` for later prediction. The object retains training records, so store and share it under the study's data-access permissions. Record the formula, treatment coding, population target, known or estimated assignment mechanism, nuisance folds, and policy controls with the analysis.
+
+```{r session}
+packageVersion("CWTR")
+```
+
+The complete scripts in `inst/examples` provide starting points for a randomized trial, observational assignment with external cross-fitting, and a member-level data workflow.

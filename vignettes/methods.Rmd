@@ -1,0 +1,222 @@
+---
+title: "Statistical targets and direct learners"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Statistical targets and direct learners}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+library(CWTR)
+```
+
+# A common decision for a cluster
+
+A cluster-wide treatment rule assigns one treatment to all members of a cluster. It can use baseline information about the cluster and its members. Members may have different treatment effects, including effects with opposing signs. Their outcomes enter the decision through the within-cluster arithmetic mean.
+
+For each cluster $i=1,\ldots,M$, let $H_i$ denote the baseline profile, $N_i$ its size, $A_i\in\{-1,1\}$ the common treatment, and $\overline Y_i$ the mean outcome. The package converts the original treatment labels to the signed actions internally. The treatment named by `positive` corresponds to $+1$.
+
+A rule $d(H)$ recommends either $-1$ or $+1$. For larger outcomes being preferred, the unrestricted optimal rule follows the sign of the conditional contrast between cluster mean outcomes. Use `maximize = FALSE` for outcomes where a decrease is beneficial.
+
+The causal interpretation assumes a well-defined common intervention, consistency, conditional exchangeability given the baseline profile, positive treatment probabilities, and independent sampled clusters. The framework permits dependence among members within a cluster. The baseline profile must contain the information needed for exchangeability in an observational study. Randomized assignment supplies the treatment mechanism directly.
+
+# Population weights define the value
+
+For a fixed nonnegative baseline weight function, the value of a rule is
+
+$$
+V_w(d) = \frac{E\{w(H)\overline Y(d(H))\}}{E\{w(H)\}},
+$$
+
+where $\overline Y(a)$ is the potential cluster mean under common treatment $a$, and $E\{w(H)\}$ is positive and finite. The weight specifies whose outcomes contribute to the population target.
+
+Equal weights, $w(H)=1$, define the cluster-average value. Size weights, $w(H)=N$, define the individual-average value. Prespecified custom weights can define a subgroup or another target population. All these weights apply to the arithmetic cluster mean. They do not change how members within the same cluster contribute to that mean.
+
+Cluster and individual targets share an unrestricted optimal rule at profiles with positive weight because positive weights preserve the sign of the treatment contrast. Their best rules within a restricted class can differ. For example, a depth-two tree may place a split differently when larger clusters receive more weight.
+
+| Scientific choice | Package argument |
+| --- | --- |
+| Equal contribution from clusters | `target = "cluster"` |
+| Equal contribution from individuals | `target = "individual", size = "n"` |
+| Prespecified baseline population weights | `target = "cluster", weights = "target_weight"` |
+
+# Three scores for direct policy learning
+
+Each method constructs one signed score per cluster. The binary classification objective is
+
+$$
+\widehat L(d)=\frac{1}{M}\sum_{i=1}^M \frac{|Z_i|-Z_i d(H_i)}{2},
+$$
+
+where $Z_i$ is the fitted cluster score. A positive score favors treatment $+1$, a negative score favors treatment $-1$, and $|Z_i|$ is the cost of choosing the opposite treatment. This representation also accommodates negative outcomes.
+
+All nuisance predictions used below refer to the cluster whose score is being computed. In the package, internally fitted predictions are obtained from nuisance models trained without that cluster's fold. Write $p(H)$ for the candidate probability of treatment $+1$, $\mu_1(H)$ and $\mu_0(H)$ for the candidate mean outcomes under the two treatments, and $m(H)$ for a candidate marginal outcome mean. The subscript `0` in the package name `mu0` denotes the treatment other than `positive`; in the signed mathematical coding it is treatment $-1$.
+
+## IPW
+
+Inverse probability weighting uses
+
+$$
+Z^{\mathrm{IPW}} = w(H)\frac{A\overline Y}{p_A(H)},
+$$
+
+where $p_A(H)=p(H)$ when $A=1$ and $p_A(H)=1-p(H)$ when $A=-1$. Correct assignment probabilities make the conditional score mean equal to the weighted cluster treatment contrast. Small assignment probabilities can produce large scores. IPW uses no outcome regression.
+
+## AIPW
+
+Augmented inverse probability weighting uses
+
+$$
+\begin{aligned}
+Z^{\mathrm{AIPW}}=w(H)\biggl[&\mu_1(H)-\mu_0(H)\\
+&+\frac{I(A=1)\{\overline Y-\mu_1(H)\}}{p(H)}
+-\frac{I(A=-1)\{\overline Y-\mu_0(H)\}}{1-p(H)}\biggr].
+\end{aligned}
+$$
+
+The fitted difference in arm means supplies a treatment contrast, and the weighted residuals correct it using observed outcomes. With the true nuisance functions, the conditional score mean is the population weight times the cluster treatment contrast. The corresponding population classification regret therefore equals policy-value regret multiplied by the weight normalizer.
+
+The score has the correct conditional mean when the assignment probability is correct or both arm means are correct. Its bias near the true nuisance functions consists of products of assignment and outcome regression errors.
+
+## ODRL
+
+Orthogonal double residual learning uses
+
+$$
+Z^{\mathrm{ODRL}}=w(H)\{A-(2p(H)-1)\}\{\overline Y-m(H)\}.
+$$
+
+The first residual subtracts the conditional treatment mean. The second subtracts a baseline outcome prediction. When assignment is estimated, the relevant outcome regression is the marginal mean $m_0(H)=E(\overline Y\mid H)$. With either the correct treatment mechanism or the correct marginal mean, the conditional score mean is correct. Near the true nuisances, its bias is the product of treatment-mean and marginal-outcome regression errors.
+
+At the true nuisance functions, ODRL's conditional score mean is
+
+$$
+E\{Z^{\mathrm{ODRL}}\mid H\}=2w(H)\pi(H)\{1-\pi(H)\}\tau(H),
+$$
+
+where $\pi(H)$ is the true treatment probability and $\tau(H)=E\{\overline Y(1)-\overline Y(-1)\mid H\}$ is the cluster mean treatment contrast. The additional factor is positive under treatment overlap, so it preserves the unrestricted optimal decision. It gives greater weight to profiles with more treatment variation. When assignment probabilities vary across profiles, the best ODRL rule in a restricted class can differ from the best rule for the selected policy value.
+
+ODRL avoids division by treatment probabilities. Rare treatment still weakens the available learning signal through the same treatment-variation factor. This connects the score's stability to the amount of information available for the decision.
+
+# Examine the score construction in R
+
+The low-level `cwtr_score()` helper computes the three scores from supplied predictions. Here the nuisance inputs are chosen only to illustrate the formulas.
+
+```{r scores}
+a <- c(1, 0, 1, 0)
+y <- c(3, 1, 4, 2)
+p <- c(0.5, 0.5, 0.5, 0.5)
+mu1 <- c(2.5, 2, 3.5, 3)
+mu0 <- c(1.5, 1, 2.5, 2)
+m <- (mu1 + mu0) / 2
+
+cbind(
+  IPW = cwtr_score(a, y, method = "IPW", propensity = p),
+  ODRL = cwtr_score(a, y, method = "ODRL", propensity = p, m = m),
+  AIPW = cwtr_score(a, y, method = "AIPW", propensity = p,
+                   mu1 = mu1, mu0 = mu0)
+)
+```
+
+# Centering under known randomization
+
+Known assignment probabilities allow any outcome center while preserving ODRL's conditional score mean. An efficient center for the residual product is the reverse-arm mean, $m^\dagger(H)=\{1-\pi(H)\}\mu_{1,0}(H)+\pi(H)\mu_{0,0}(H)$. This center weights each arm mean by the probability of the other arm.
+
+For candidate arm means and the compatible reverse-arm center, the fitted scores satisfy
+
+$$
+Z^{\mathrm{ODRL}}=2p(H)\{1-p(H)\}Z^{\mathrm{AIPW}}.
+$$
+
+Under constant known assignment, the multiplier is constant. Exact optimization of the same binary or bounded hinge objective over the same class then gives the same minimizers. Under balanced allocation it equals one half.
+
+```{r balanced-identity}
+z_odrl <- cwtr_score(a, y, method = "ODRL", propensity = p, m = m)
+z_aipw <- cwtr_score(a, y, method = "AIPW", propensity = p,
+                     mu1 = mu1, mu0 = mu0)
+stopifnot(isTRUE(all.equal(2 * z_odrl, z_aipw)))
+```
+
+The default ODRL outcome regression estimates the marginal mean directly. Its predictions need not equal the reverse-arm combination of the default AIPW predictions. Consequently, separate calls to the two methods can produce different empirical rules even under balanced randomization. To use compatible centering in a trial, construct held-out arm predictions and supply `m = (1 - p) * mu1 + p * mu0` to ODRL through `cwtr_nuisance()`.
+
+When assignment is estimated, the marginal center is the one that supplies the stated residual-product orthogonality. The distinction between marginal and reverse-arm centers matters when allocation is unbalanced.
+
+# Cross-fit the nuisance functions by cluster
+
+Cross-fitting holds out groups of clusters while fitting nuisance functions. Every cluster receives predictions from a model trained on other folds. AIPW requires arm-specific outcome predictions. ODRL requires a marginal outcome prediction. IPW requires only assignment probabilities. Known trial probabilities bypass propensity estimation.
+
+Internally, CWTR uses logistic regression for estimated assignment and linear regression for outcome nuisances. The policy formula supplies the default nuisance predictors. A one-sided `nuisance_formula` can introduce additional baseline features, interactions, or transformations. External predictions can come from other regression methods through `cwtr_nuisance()`.
+
+Internally estimated assignment probabilities are clipped to `propensity_bounds`. The default interval is $[0.01,0.99]$. This stabilizes numerical inverse weighting but changes scores where clipping occurs. Known assignment probabilities and external probability predictions are used as supplied and must lie strictly between zero and one. Report frequent clipping and examine whether the data support treatment comparisons in the intended population.
+
+All members of a cluster must stay together throughout nuisance fitting, policy validation, and final evaluation. When selecting a policy on validation folds, fit nuisance models without the entire validation fold. Reusing nuisance predictions produced once on the full development sample can allow validation outcomes to enter training scores indirectly.
+
+Cross-fitting addresses dependence between a cluster's observed outcome and its fitted nuisance predictions. It does not by itself establish the nuisance consistency or rates required for an asymptotic guarantee. The model specifications and the available number of independent clusters remain consequential.
+
+# Aggregate before optimizing the policy
+
+For a common decision, opposing contributions from members cancel when they are summed into the cluster score. Applying a separate nonlinear loss to every member can change the fitted rule because that cancellation may no longer occur. CWTR therefore works with the mean outcome and one score per cluster.
+
+Member baseline features can still guide the decision through cluster summaries. A mean and standard deviation can describe the distribution of a member covariate, and scientific summaries can encode other aspects of the baseline profile. The representation used for policy learning should be available at the time a new cluster receives its recommendation.
+
+# Policy learners and their optimization targets
+
+`method` defines the cluster score. `learner` defines the set of possible decisions and the optimization procedure. This separation allows the same rule class to be used with all three direct learners.
+
+## Trees
+
+The tree learner minimizes empirical weighted classification loss over its candidate trees up to depth two. Candidate cutpoints are generated from the observed features. The `max_cuts` control limits candidate counts at each node, while `min_leaf` constrains the number of observations in leaves. Exactness refers to this finite candidate search. Increasing candidate counts expands the search and raises computation.
+
+## Affine rules
+
+An affine rule recommends treatment from the sign of an intercept plus a linear combination of features. With one feature, the implementation enumerates threshold rules and constants. With multiple features, the optional `highs` solver searches a mixed integer formulation. Its coefficient bounds and separation margin define the numerical feasible set. A time-limited solution is a feasible numerical rule, and a global certificate applies only when the solver establishes a zero optimality gap within that feasible set.
+
+## Gaussian kernel scores
+
+The kernel learner uses a Gaussian kernel on standardized features. Its score is constrained to a unit ball in the corresponding reproducing kernel Hilbert space. The Gaussian kernel has unit diagonal, which bounds the fitted score between $-1$ and $1$.
+
+For a bounded score function, the hinge learning objective is
+
+$$
+\widehat R(g)=\frac{1}{M}\sum_{i=1}^M \{|Z_i|-Z_i g(H_i)\},
+$$
+
+where $g(H)$ lies in $[-1,1]$. The score-dependent part is linear in $g$, giving the kernel implementation a closed-form optimum over its function-space unit ball. This is a bounded hinge policy learner. The implementation enforces its output bound during fitting.
+
+## Neural scores
+
+The neural learner uses one hidden ReLU layer and a hyperbolic tangent output, which bounds the score. It minimizes the score-dependent bounded hinge term together with an L2 penalty on network weights and biases. BFGS optimization uses several reproducible starts. The result is a numerical local solution; convergence diagnostics describe the optimization actually performed.
+
+## Selecting complexity
+
+A richer policy class can capture more variation in treatment benefit but uses more information from the finite set of clusters. Choose controls on development data and evaluate the selected rule on a separate sample. The package exposes the controls and diagnostics and leaves this selection strategy to the analysis.
+
+# Evaluate the learned rule on independent clusters
+
+The selected policy value is a separate statistical target from the criterion used to learn it. AIPW can evaluate a rule fitted with any supported direct learner. For independent evaluation clusters, its normalized estimate is
+
+$$
+\widehat V_w(d)=\frac{\sum_{i=1}^M w_i D_{d(H_i),i}}{\sum_{i=1}^M w_i},
+$$
+
+where $D_{a,i}=\widehat\mu_{a,i}+I(A_i=a)\{\overline Y_i-\widehat\mu_{a,i}\}/\widehat p_{a,i}$ is the augmented outcome under treatment $a$. The denominator normalizes the chosen population weights. `cwtr_value(method = "IPW")` uses the corresponding inverse weighted observed outcome without outcome augmentation. IPW standard errors and intervals are returned only when known assignment probabilities are supplied through `propensity`. Use AIPW for uncertainty assessment with estimated propensities.
+
+A cluster-level influence value for the normalized estimator is
+
+$$
+\widehat\varphi_i=\frac{w_i}{\overline w}\{D_{d(H_i),i}-\widehat V_w(d)\},
+$$
+
+where $\overline w=M^{-1}\sum_i w_i$. The estimated standard error uses the sample standard deviation of these values divided by $\sqrt M$. Thus the effective independent sample consists of clusters, while dependence among their members affects the variability of each mean outcome.
+
+The usual AIPW confidence interval requires a fixed rule or a rule trained independently of the evaluation sample, suitable moments, positivity, and nuisance conditions sufficient for an asymptotically linear estimate. Evaluation nuisances can be cross-fitted within the evaluation sample or supplied as independent predictions. Matched or fixed-count assignment can induce dependence across clusters and requires inference that accounts for that design.
+
+The reported value remains in the original outcome units even if the rule was fitted with `maximize = FALSE`. State the population target, outcome direction, and independent evaluation design whenever reporting it.
+
+# Record enough information to interpret a result
+
+An analysis record should include the cluster definition, treatment labels, baseline policy features, population weights, treatment assignment mechanism, nuisance specifications, cluster folds, policy controls, optimization diagnostics, and evaluation split. These choices determine the scientific meaning and numerical scope of the fitted rule.
+
+This vignette describes the implementation accompanying an unpublished manuscript. Its examples are simulated and the methodological development remains within the private research repository until authorized for release.

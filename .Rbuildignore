@@ -1,0 +1,10 @@
+^\.git$
+^\.github$
+^\.gitignore$
+^\.Rproj\.user$
+^CWTR\.Rproj$
+^_pkgdown\.yml$
+^CONTRIBUTING\.md$
+^docs$
+^.*\.Rcheck$
+^.*\.tar\.gz$
