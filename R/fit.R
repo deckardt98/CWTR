@@ -2,10 +2,11 @@
 #'
 #' Learns one common treatment from each cluster's baseline profile. Each
 #' row of `data` must represent one cluster, and the outcome must be its
-#' mean member outcome. Start with [cwtr_aggregate()] when data contain
-#' individual member records. The default ODRL method uses a marginal
-#' outcome regression and a treatment propensity regression, cross-fitted
-#' across clusters, followed by a shallow treatment tree.
+#' mean member outcome. Use [cwtr_aggregate()] to prepare member records.
+#' By default, the function fits ODRL and a small decision tree. It first
+#' predicts treatment and outcome from baseline variables, leaving each
+#' cluster out of the models used for its predictions. It then uses the
+#' residuals to learn which treatment to recommend.
 #'
 #' @param formula A two-sided formula, such as `outcome ~ x1 + x2`, specifying
 #'   the cluster mean outcome and baseline variables available when assigning
@@ -13,8 +14,10 @@
 #'   covariates when data also contain outcome-derived or simulation-truth columns.
 #' @param data A complete data frame with one row per independent cluster.
 #' @param treatment Name of the binary common-treatment column.
-#' @param method `"ODRL"`, `"AIPW"`, or `"IPW"`, ignoring case.
-#' @param learner `"tree"`, `"kernel"`, `"linear"`, or `"neural"`.
+#' @param method How to construct the learning score. Choose `"ODRL"`
+#'   (default), `"AIPW"`, or `"IPW"`, ignoring case.
+#' @param learner The form of the treatment rule. Choose `"tree"` (default),
+#'   `"kernel"`, `"linear"`, or `"neural"`.
 #'   Trees and one-variable thresholds use native enumeration. Multivariable
 #'   affine rules require the optional package **highs**. The kernel learner
 #'   solves a bounded Gaussian RKHS problem; the neural learner has a bounded
@@ -62,11 +65,11 @@
 #' AIPW's when assignment probabilities vary.
 #'
 #' Default nuisance models are linear outcome regressions and logistic
-#' propensity regression. Cross-fitting removes each prediction's cluster
-#' from nuisance training. It does not ensure correct model specification.
-#' For observational data, include sufficient baseline information for
-#' treatment exchangeability and use external flexible predictions when
-#' needed. Policy predictions are decisions, not treatment-effect estimates.
+#' propensity regression. Cross-fitting fits these models on other clusters
+#' before predicting the held-out clusters. Their accuracy depends on the
+#' chosen variables and model forms. For observational data, include baseline
+#' confounders and supply external flexible predictions when needed.
+#' Predictions from the fitted rule are treatment recommendations.
 #'
 #' The fitted criterion is a training objective. Evaluate policy value on
 #' independent clusters with [cwtr_value()]. Choose policy controls before
@@ -84,147 +87,148 @@
 #' summary(fit)
 #' aipw <- cwtr(outcome ~ x1 + x2, dat, method = "AIPW", propensity = 0.5)
 cwtr <- function(formula, data, treatment = "treatment", method = "ODRL",
-                  learner = c("tree", "kernel", "linear", "neural"),
-                  cluster = NULL, target = "cluster", size = NULL, weights = NULL,
-                  propensity = NULL, nuisance = NULL, nuisance_formula = NULL,
-                  folds = 5, fold_id = NULL, positive = NULL, maximize = TRUE,
-                  propensity_bounds = c(0.01, 0.99), control = cwtr_control()) {
+                 learner = c("tree", "kernel", "linear", "neural"),
+                 cluster = NULL, target = "cluster", size = NULL, weights = NULL,
+                 propensity = NULL, nuisance = NULL, nuisance_formula = NULL,
+                 folds = 5, fold_id = NULL, positive = NULL, maximize = TRUE,
+                 propensity_bounds = c(0.01, 0.99), control = cwtr_control()) {
   call <- match.call()
   started <- proc.time()[["elapsed"]]
-  if (!is.data.frame(data) || nrow(data) < 2L || anyDuplicated(names(data)))
-    .cwtr_stop("`data` must have at least two cluster rows and unique column names.")
   method <- match.arg(toupper(method), c("ODRL", "AIPW", "IPW"))
   learner <- match.arg(learner)
   control <- .cwtr_validate_control(control)
-  if (!is.logical(maximize) || length(maximize) != 1L || is.na(maximize))
+
+  # 1. Read one outcome and one common treatment for every cluster.
+  if (!is.data.frame(data) || nrow(data) < 2L || anyDuplicated(names(data))) {
+    .cwtr_stop("`data` must have at least two cluster rows and unique column names.")
+  }
+  if (!is.logical(maximize) || length(maximize) != 1L || is.na(maximize)) {
     .cwtr_stop("`maximize` must be TRUE or FALSE.")
-  if (is.null(cluster) && "id" %in% names(data)) cluster <- "id"
-  ids <- if (is.null(cluster)) NULL else .cwtr_column(data, cluster, "cluster")
-  if (!is.null(ids) && (anyNA(ids) || anyDuplicated(ids)))
-    .cwtr_stop("Use one row per cluster with unique identifiers. Aggregate member records with `cwtr_aggregate()` first.")
-  a <- .cwtr_column(data, treatment, "treatment")
-  coding <- .cwtr_treatment(a, positive)
-  # Dot expansion excludes treatment, identifiers, and bookkeeping weights.
-  excluded <- unique(c(treatment, cluster))
-  bookkeeping <- c(if (is.character(weights)) weights, if (is.character(propensity)) propensity)
-  design <- .cwtr_design(formula, data, excluded, exclude_dot = bookkeeping)
-  y <- .cwtr_numeric(design$y, nrow(data), "outcome")
-  weight <- .cwtr_weights(data, target, size, weights)
-  nuisance_design <- if (is.null(nuisance_formula)) design else
-    .cwtr_design(nuisance_formula, data,
-      forbidden = unique(c(excluded, all.vars(formula[[2L]]))), response = FALSE,
-      exclude_dot = bookkeeping)
-  p <- if (is.null(propensity)) NULL else .cwtr_input(propensity, data, "propensity", TRUE)
-  nuis <- .cwtr_resolve_nuisance(nuisance_design$x, coding$action, y, method,
-    propensity = p, nuisance = nuisance, folds = folds, fold_id = fold_id,
-    seed = control$seed, propensity_bounds = propensity_bounds)
-  z <- cwtr_score(a, y, method, nuis$pi, m = nuis$m, mu1 = nuis$mu1,
-    mu0 = nuis$mu0, weights = weight$w, positive = positive)
-  if (!maximize) z <- -z
-  policy <- .cwtr_fit_policy(design$x, z, learner, control)
-  scale <- mean(abs(z))
-  structure(list(call = call, formula = formula, method = method, learner = learner,
-    policy = policy, nuisance = nuis,
-    score = list(raw = z, scaled = if (scale > 0) z / scale else z,
-      label = ifelse(z >= 0, 1, -1), weight = abs(z), scale = scale),
-    training = list(action = policy$training_action,
-      empirical_criterion = mean(z * policy$training_action), weights = weight$w),
-    blueprint = design$blueprint, nuisance_blueprint = nuisance_design$blueprint,
-    treatment_map = coding$map, treatment = treatment,
-    cluster = cluster, cluster_ids = ids, target = weight$target,
+  }
+  if (is.null(cluster) && "id" %in% names(data)) {
+    cluster <- "id"
+  }
+
+  cluster_ids <- NULL
+  if (!is.null(cluster)) {
+    cluster_ids <- .cwtr_column(data, cluster, "cluster")
+    if (anyNA(cluster_ids) || anyDuplicated(cluster_ids)) {
+      .cwtr_stop(
+        "Use one row per cluster with unique identifiers. ",
+        "Aggregate member records with `cwtr_aggregate()` first."
+      )
+    }
+  }
+  observed_treatment <- .cwtr_column(data, treatment, "treatment")
+  treatment_info <- .cwtr_treatment(observed_treatment, positive)
+
+  # 2. Turn the baseline formula into policy features and population weights.
+  # Treatment and IDs cannot predict a future decision. Weight/probability
+  # columns enter a dot formula only when the user names them explicitly.
+  excluded_columns <- unique(c(treatment, cluster))
+  bookkeeping_columns <- c(
+    if (is.character(weights)) weights,
+    if (is.character(propensity)) propensity
+  )
+  policy_data <- .cwtr_design(
+    formula, data,
+    forbidden = excluded_columns,
+    exclude_dot = bookkeeping_columns
+  )
+  outcome <- .cwtr_numeric(policy_data$y, nrow(data), "outcome")
+  population <- .cwtr_weights(data, target, size, weights)
+
+  # 3. Obtain predictions from models that leave each cluster's fold out.
+  # A separate nuisance formula can adjust for more variables than the rule uses.
+  nuisance_data <- policy_data
+  if (!is.null(nuisance_formula)) {
+    outcome_columns <- all.vars(formula[[2L]])
+    nuisance_data <- .cwtr_design(
+      nuisance_formula, data,
+      forbidden = unique(c(excluded_columns, outcome_columns)),
+      response = FALSE,
+      exclude_dot = bookkeeping_columns
+    )
+  }
+  known_propensity <- NULL
+  if (!is.null(propensity)) {
+    known_propensity <- .cwtr_input(propensity, data, "propensity", scalar = TRUE)
+  }
+  nuisance_fit <- .cwtr_resolve_nuisance(
+    x = nuisance_data$x,
+    a = treatment_info$action,
+    y = outcome,
+    method = method,
+    propensity = known_propensity,
+    nuisance = nuisance,
+    folds = folds,
+    fold_id = fold_id,
+    seed = control$seed,
+    propensity_bounds = propensity_bounds
+  )
+
+  # 4. Construct one signed learning score per cluster, then fit the rule.
+  # Reversing the score makes the rule favor smaller outcomes. Outcome
+  # predictions retain their original units for later value evaluation.
+  cluster_score <- cwtr_score(
+    a = observed_treatment,
+    y = outcome,
+    method = method,
+    propensity = nuisance_fit$pi,
+    m = nuisance_fit$m,
+    mu1 = nuisance_fit$mu1,
+    mu0 = nuisance_fit$mu0,
+    weights = population$w,
+    positive = positive
+  )
+  if (!maximize) {
+    cluster_score <- -cluster_score
+  }
+  policy <- .cwtr_fit_policy(policy_data$x, cluster_score, learner, control)
+
+  # 5. Keep the scores, nuisance predictions, and feature encoding inspectable.
+  score_scale <- mean(abs(cluster_score))
+  scaled_score <- cluster_score
+  if (score_scale > 0) {
+    scaled_score <- cluster_score / score_scale
+  }
+  score_details <- list(
+    raw = cluster_score,
+    scaled = scaled_score,
+    label = ifelse(cluster_score >= 0, 1, -1),
+    weight = abs(cluster_score),
+    scale = score_scale
+  )
+  training_details <- list(
+    action = policy$training_action,
+    empirical_criterion = mean(cluster_score * policy$training_action),
+    weights = population$w
+  )
+
+  fit <- list(
+    call = call,
+    formula = formula,
+    method = method,
+    learner = learner,
+    policy = policy,
+    nuisance = nuisance_fit,
+    score = score_details,
+    training = training_details,
+    blueprint = policy_data$blueprint,
+    nuisance_blueprint = nuisance_data$blueprint,
+    treatment_map = treatment_info$map,
+    treatment = treatment,
+    cluster = cluster,
+    cluster_ids = cluster_ids,
+    target = population$target,
     size = if (is.character(size)) size else NULL,
     weight_column = if (is.character(weights)) weights else NULL,
-    maximize = maximize, control = control, n = nrow(data), p = ncol(design$x),
-    training_data = data, runtime = proc.time()[["elapsed"]] - started), class = "cwtr_fit")
-}
-
-#' Predict a common treatment for each new cluster
-#'
-#' @param object A fitted [cwtr()] object.
-#' @param newdata Data frame with one row per cluster and the baseline
-#'   variables used to fit the rule. Outcomes and treatments are unnecessary.
-#'   If omitted, training predictions are returned.
-#' @param type `"treatment"` returns the original treatment coding;
-#'   `"action"` returns -1/+1; `"score"` returns the fitted decision score.
-#'   A decision score is not a probability or treatment-effect estimate.
-#' @param ... Reserved for compatibility with R generics.
-#' @return One treatment recommendation or score per cluster row.
-#' @export
-predict.cwtr_fit <- function(object, newdata = NULL,
-                             type = c("treatment", "action", "score"), ...) {
-  type <- match.arg(type)
-  if (is.null(newdata)) {
-    value <- if (type == "score") object$policy$training_score else object$training$action
-  } else {
-    if (!is.data.frame(newdata)) .cwtr_stop("`newdata` must be a data frame of cluster baseline profiles.")
-    x <- .cwtr_new_design(newdata, object$blueprint)
-    value <- .cwtr_predict_policy(object$policy, x, if (type == "score") "score" else "action")
-  }
-  if (type == "treatment") .cwtr_decode(value, object$treatment_map) else value
-}
-
-#' @rdname predict.cwtr_fit
-#' @export
-fitted.cwtr_fit <- function(object, ...) predict(object)
-
-#' Summarize a fitted cluster-wide treatment rule
-#'
-#' Reports the learning method, target, treatment coding, fold count,
-#' propensity range and clipping, training decisions, and optimizer diagnostics.
-#' Training criteria describe model fitting and do not estimate independent
-#' policy performance.
-#' @param object A fitted [cwtr()] object.
-#' @param x A fitted object or its summary.
-#' @param ... Reserved for compatibility with R generics.
-#' @return `summary()` returns a `summary.cwtr_fit` list. Print methods return
-#'   their input invisibly.
-#' @export
-summary.cwtr_fit <- function(object, ...) {
-  structure(list(method = object$method, learner = object$learner,
-    n = object$n, p = object$p, target = object$target, maximize = object$maximize,
-    treatment_map = object$treatment_map, nuisance = object$nuisance$diagnostics,
-    recommendations = table(predict(object)), diagnostics = object$policy$diagnostics,
-    tree_text = object$policy$tree_text), class = "summary.cwtr_fit")
-}
-
-#' @rdname summary.cwtr_fit
-#' @export
-print.cwtr_fit <- function(x, ...) {
-  cat("CWTR ", x$method, " with ", x$learner, " policy\n", sep = "")
-  cat(x$n, "clusters |", x$target, "target |", if (x$maximize) "larger" else "smaller", "outcomes preferred\n")
-  cat("Positive treatment ", as.character(x$treatment_map$positive),
-      " | negative treatment ", as.character(x$treatment_map$negative), "\n", sep = "")
-  cat("Use predict() for recommendations and summary() for diagnostics.\n")
-  invisible(x)
-}
-
-#' @rdname summary.cwtr_fit
-#' @export
-print.summary.cwtr_fit <- function(x, ...) {
-  cat("CWTR ", x$method, " with ", x$learner, " policy\n", sep = "")
-  cat(x$n, "clusters |", x$p, "encoded features |", x$target, "target\n")
-  cat("Positive treatment ", as.character(x$treatment_map$positive),
-    " | negative treatment ", as.character(x$treatment_map$negative), "\n", sep = "")
-  cat("Propensity ", x$nuisance$propensity_source, " | range ",
-    paste(format(x$nuisance$propensity_range, digits = 3), collapse = " to "),
-    " | clipped ", x$nuisance$clipped, "\n", sep = "")
-  cat("Nuisance folds ", x$nuisance$folds, " | rank-deficient fits ",
-    x$nuisance$rank_deficient_fits, " | nonconverged fits ", x$nuisance$nonconverged_fits, "\n", sep = "")
-  cat("Training recommendations\n"); print(x$recommendations)
-  if (!is.null(x$tree_text)) {
-    rule <- x$tree_text
-    plus <- grepl("Assign +1", x$tree_text, fixed = TRUE)
-    minus <- grepl("Assign -1", x$tree_text, fixed = TRUE)
-    rule[plus] <- sub("Assign +1", paste("Assign", as.character(x$treatment_map$positive)), x$tree_text[plus], fixed = TRUE)
-    rule[minus] <- sub("Assign -1", paste("Assign", as.character(x$treatment_map$negative)), x$tree_text[minus], fixed = TRUE)
-    cat("Treatment rule\n"); cat(rule, sep = "\n"); cat("\n")
-  }
-  d <- x$diagnostics
-  cat("Optimizer ", d$optimization, "\n", sep = "")
-  cat("Converged ", d$converged, " | certified optimum ", d$certified_global_optimum,
-    " | objective gap ", format(d$optimization_gap, digits = 3), "\n", sep = "")
-  cat("Training classification loss ", format(d$weighted_classification_loss, digits = 4),
-    " | elapsed ", format(d$seconds, digits = 3), " seconds\n", sep = "")
-  cat("Full numerical details are retained in $diagnostics.\n")
-  invisible(x)
+    maximize = maximize,
+    control = control,
+    n = nrow(data),
+    p = ncol(policy_data$x),
+    training_data = data,
+    runtime = proc.time()[["elapsed"]] - started
+  )
+  structure(fit, class = "cwtr_fit")
 }

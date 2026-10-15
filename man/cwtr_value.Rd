@@ -54,16 +54,18 @@ to the size column recorded in \code{fit}, when available.}
 as in \code{\link[=cwtr]{cwtr()}}.}
 }
 \value{
-A \code{cwtr_value} list with \code{estimate}, \code{std_error}, \code{conf_low},
-\code{conf_high}, \code{influence}, augmented \code{response}, \code{action}, \code{weights},
-nuisance predictions, effective weight sample size, and cluster count.
-Outcomes remain on their original scale when \code{fit$maximize} is \code{FALSE}.
+A \code{cwtr_value} list. \code{estimate} is the estimated mean outcome under
+the rule, \code{std_error} measures its uncertainty, and \code{conf_low} and
+\code{conf_high} give the interval endpoints. The list also retains the
+cluster contributions (\code{response}), influence values, recommended actions,
+weights, nuisance predictions, and cluster count. Outcomes remain on
+their original scale when \code{fit$maximize} is \code{FALSE}.
 }
 \description{
-Estimates the mean outcome under a fixed learned rule using new clusters.
-AIPW combines the predicted outcome under the recommended treatment with
-an inverse-probability-weighted residual correction. IPW uses observed
-outcomes only. Both normalize by the sum of baseline target weights.
+Estimates the mean outcome a population would have if it followed the
+fitted rule. Use clusters set aside before fitting or choosing the rule.
+By default, AIPW combines predicted outcomes with a correction from observed
+outcomes. The returned estimate and interval use the original outcome units.
 }
 \details{
 The standard error uses independent clusters as observations and accounts

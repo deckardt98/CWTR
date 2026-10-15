@@ -5,6 +5,7 @@
 ^CWTR\.Rproj$
 ^_pkgdown\.yml$
 ^CONTRIBUTING\.md$
+^CODE_GUIDE\.md$
 ^docs$
 ^.*\.Rcheck$
 ^.*\.tar\.gz$

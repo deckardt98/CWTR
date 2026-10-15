@@ -3,5 +3,5 @@ bibentry(
   title = "CWTR: Direct Learning of Cluster-Wide Treatment Rules",
   author = c(person("Jiaqi", "Tong"), person("Fan", "Li")),
   year = "2026",
-  note = "R package version 0.1.0. Private development software accompanying the unpublished manuscript Optimal cluster-wide treatment rules."
+  note = "R package version 0.1.1. Private development software accompanying the unpublished manuscript Optimal cluster-wide treatment rules."
 )

@@ -1,3 +1,10 @@
+# CWTR 0.1.1
+
+- Reorganize fitting, score construction, and value evaluation into readable statistical steps.
+- Give each policy algorithm its own source file and explain the main calculations.
+- Add a code guide for following a fit, inspecting its scores, and understanding its folds.
+- Simplify the README, tutorials, examples, and function help while preserving the existing interface and methods.
+
 # CWTR 0.1.0
 
 Initial private development release.

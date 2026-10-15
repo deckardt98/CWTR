@@ -37,10 +37,10 @@ cwtr_score(
 Numeric signed scores, one per cluster.
 }
 \description{
-Each input row represents one cluster. Outcomes and nuisance means are
-cluster averages. The resulting sign is a classification label and its
-absolute magnitude is the cost of the opposite decision. Negative outcomes
-are allowed. This function does not fit a rule or change the outcome scale.
+Each row represents one cluster, and outcomes and outcome predictions
+are cluster averages. The score's sign supplies a classification label.
+Its magnitude gives the cost of choosing the opposite treatment.
+Negative outcomes are allowed, and scores use the supplied outcome scale.
 }
 \examples{
 cwtr_score(c(0, 1), c(2, 4), method = "ODRL", propensity = 0.5, m = c(3, 3))

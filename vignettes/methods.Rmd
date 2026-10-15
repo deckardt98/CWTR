@@ -12,6 +12,18 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 library(CWTR)
 ```
 
+# Connect the analysis to the formulas
+
+CWTR first computes a score for each cluster, then finds a rule that favors the treatments supported by those scores. Three choices have different roles.
+
+| Choice | Scientific role | Package argument |
+| --- | --- | --- |
+| Population target | Determines whose outcomes receive equal weight | `target`, `size`, and `weights` |
+| Direct learning method | Constructs the cluster scores | `method` |
+| Policy representation | Determines the possible decision boundaries | `learner` and `control` |
+
+This guide explains the target and score formulas first, then cross-fitting, policy optimization, and evaluation. The getting started vignette shows the corresponding analysis in R.
+
 # A common decision for a cluster
 
 A cluster-wide treatment rule assigns one treatment to all members of a cluster. It can use baseline information about the cluster and its members. Members may have different treatment effects, including effects with opposing signs. Their outcomes enter the decision through the within-cluster arithmetic mean.
@@ -32,7 +44,7 @@ $$
 
 where $\overline Y(a)$ is the potential cluster mean under common treatment $a$, and $E\{w(H)\}$ is positive and finite. The weight specifies whose outcomes contribute to the population target.
 
-Equal weights, $w(H)=1$, define the cluster-average value. Size weights, $w(H)=N$, define the individual-average value. Prespecified custom weights can define a subgroup or another target population. All these weights apply to the arithmetic cluster mean. They do not change how members within the same cluster contribute to that mean.
+Equal weights, $w(H)=1$, define the cluster-average value. Size weights, $w(H)=N$, define the individual-average value. Prespecified custom weights can define a subgroup or another target population. All these weights apply to the arithmetic cluster mean, preserving equal contributions from members within each cluster.
 
 Cluster and individual targets share an unrestricted optimal rule at profiles with positive weight because positive weights preserve the sign of the treatment contrast. Their best rules within a restricted class can differ. For example, a depth-two tree may place a split differently when larger clusters receive more weight.
 
@@ -76,7 +88,7 @@ Z^{\mathrm{AIPW}}=w(H)\biggl[&\mu_1(H)-\mu_0(H)\\
 \end{aligned}
 $$
 
-The fitted difference in arm means supplies a treatment contrast, and the weighted residuals correct it using observed outcomes. With the true nuisance functions, the conditional score mean is the population weight times the cluster treatment contrast. The corresponding population classification regret therefore equals policy-value regret multiplied by the weight normalizer.
+The fitted difference in arm means supplies a treatment contrast, and the weighted residuals correct it using observed outcomes. With the true nuisance functions, the conditional score mean is the population weight times the cluster treatment contrast. The excess population classification loss therefore equals the loss in policy value multiplied by the weight normalizer.
 
 The score has the correct conditional mean when the assignment probability is correct or both arm means are correct. Its bias near the true nuisance functions consists of products of assignment and outcome regression errors.
 
@@ -105,19 +117,36 @@ ODRL avoids division by treatment probabilities. Rare treatment still weakens th
 The low-level `cwtr_score()` helper computes the three scores from supplied predictions. Here the nuisance inputs are chosen only to illustrate the formulas.
 
 ```{r scores}
-a <- c(1, 0, 1, 0)
-y <- c(3, 1, 4, 2)
-p <- c(0.5, 0.5, 0.5, 0.5)
-mu1 <- c(2.5, 2, 3.5, 3)
-mu0 <- c(1.5, 1, 2.5, 2)
-m <- (mu1 + mu0) / 2
+treatment <- c(1, 0, 1, 0)
+cluster_outcome <- c(3, 1, 4, 2)
+treatment_probability <- rep(0.5, 4)
+positive_mean <- c(2.5, 2, 3.5, 3)
+other_mean <- c(1.5, 1, 2.5, 2)
+marginal_mean <- (positive_mean + other_mean) / 2
 
-cbind(
-  IPW = cwtr_score(a, y, method = "IPW", propensity = p),
-  ODRL = cwtr_score(a, y, method = "ODRL", propensity = p, m = m),
-  AIPW = cwtr_score(a, y, method = "AIPW", propensity = p,
-                   mu1 = mu1, mu0 = mu0)
+ipw_score <- cwtr_score(
+  treatment,
+  cluster_outcome,
+  method = "IPW",
+  propensity = treatment_probability
 )
+odrl_score <- cwtr_score(
+  treatment,
+  cluster_outcome,
+  method = "ODRL",
+  propensity = treatment_probability,
+  m = marginal_mean
+)
+aipw_score <- cwtr_score(
+  treatment,
+  cluster_outcome,
+  method = "AIPW",
+  propensity = treatment_probability,
+  mu1 = positive_mean,
+  mu0 = other_mean
+)
+
+data.frame(IPW = ipw_score, ODRL = odrl_score, AIPW = aipw_score)
 ```
 
 # Centering under known randomization
@@ -133,10 +162,7 @@ $$
 Under constant known assignment, the multiplier is constant. Exact optimization of the same binary or bounded hinge objective over the same class then gives the same minimizers. Under balanced allocation it equals one half.
 
 ```{r balanced-identity}
-z_odrl <- cwtr_score(a, y, method = "ODRL", propensity = p, m = m)
-z_aipw <- cwtr_score(a, y, method = "AIPW", propensity = p,
-                     mu1 = mu1, mu0 = mu0)
-stopifnot(isTRUE(all.equal(2 * z_odrl, z_aipw)))
+all.equal(2 * odrl_score, aipw_score)
 ```
 
 The default ODRL outcome regression estimates the marginal mean directly. Its predictions need not equal the reverse-arm combination of the default AIPW predictions. Consequently, separate calls to the two methods can produce different empirical rules even under balanced randomization. To use compatible centering in a trial, construct held-out arm predictions and supply `m = (1 - p) * mu1 + p * mu0` to ODRL through `cwtr_nuisance()`.
@@ -153,7 +179,7 @@ Internally estimated assignment probabilities are clipped to `propensity_bounds`
 
 All members of a cluster must stay together throughout nuisance fitting, policy validation, and final evaluation. When selecting a policy on validation folds, fit nuisance models without the entire validation fold. Reusing nuisance predictions produced once on the full development sample can allow validation outcomes to enter training scores indirectly.
 
-Cross-fitting addresses dependence between a cluster's observed outcome and its fitted nuisance predictions. It does not by itself establish the nuisance consistency or rates required for an asymptotic guarantee. The model specifications and the available number of independent clusters remain consequential.
+Cross-fitting separates each cluster from its nuisance training data. Statistical guarantees additionally depend on nuisance accuracy and convergence rates, so the regression specifications and the available number of independent clusters remain consequential.
 
 # Aggregate before optimizing the policy
 
@@ -177,21 +203,21 @@ An affine rule recommends treatment from the sign of an intercept plus a linear 
 
 The kernel learner uses a Gaussian kernel on standardized features. Its score is constrained to a unit ball in the corresponding reproducing kernel Hilbert space. The Gaussian kernel has unit diagonal, which bounds the fitted score between $-1$ and $1$.
 
-For a bounded score function, the hinge learning objective is
+A bounded decision score gives a smooth alternative to the binary objective. Its hinge learning objective is
 
 $$
 \widehat R(g)=\frac{1}{M}\sum_{i=1}^M \{|Z_i|-Z_i g(H_i)\},
 $$
 
-where $g(H)$ lies in $[-1,1]$. The score-dependent part is linear in $g$, giving the kernel implementation a closed-form optimum over its function-space unit ball. This is a bounded hinge policy learner. The implementation enforces its output bound during fitting.
+where $g(H)$ lies in $[-1,1]$. The score-dependent part is linear in $g$, giving the kernel implementation a closed-form optimum over its function-space unit ball. The fitted score stays within the stated bounds during optimization.
 
 ## Neural scores
 
-The neural learner uses one hidden ReLU layer and a hyperbolic tangent output, which bounds the score. It minimizes the score-dependent bounded hinge term together with an L2 penalty on network weights and biases. BFGS optimization uses several reproducible starts. The result is a numerical local solution; convergence diagnostics describe the optimization actually performed.
+The neural learner uses one hidden layer of rectified linear units (ReLU) and a hyperbolic tangent output, which bounds the score. It minimizes the score-dependent bounded hinge term together with an L2 penalty on network weights and biases. BFGS optimization uses several reproducible starts. The result is a numerical local solution; convergence diagnostics describe the optimization actually performed.
 
 ## Selecting complexity
 
-A richer policy class can capture more variation in treatment benefit but uses more information from the finite set of clusters. Choose controls on development data and evaluate the selected rule on a separate sample. The package exposes the controls and diagnostics and leaves this selection strategy to the analysis.
+A richer policy class can capture more variation in treatment benefit but uses more information from the finite set of clusters. Choose controls using a prespecified validation strategy. The package exposes each setting and records the optimizer diagnostics.
 
 # Evaluate the learned rule on independent clusters
 
@@ -215,8 +241,6 @@ The usual AIPW confidence interval requires a fixed rule or a rule trained indep
 
 The reported value remains in the original outcome units even if the rule was fitted with `maximize = FALSE`. State the population target, outcome direction, and independent evaluation design whenever reporting it.
 
-# Record enough information to interpret a result
+# Read the implementation
 
-An analysis record should include the cluster definition, treatment labels, baseline policy features, population weights, treatment assignment mechanism, nuisance specifications, cluster folds, policy controls, optimization diagnostics, and evaluation split. These choices determine the scientific meaning and numerical scope of the fitted rule.
-
-This vignette describes the implementation accompanying an unpublished manuscript. Its examples are simulated and the methodological development remains within the private research repository until authorized for release.
+`cwtr_score()` contains the three score formulas, and `cwtr_value()` contains the value and influence calculations. `CODE_GUIDE.md` gives a reading order through these functions, the cross-fitting loop, and the policy learners, with examples of inspecting a fitted object. The implementation accompanies the unpublished manuscript in this private research project.

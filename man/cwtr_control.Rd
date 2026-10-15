@@ -76,7 +76,10 @@ A validated list of class \code{cwtr_control}.
 \description{
 Set the complexity and computational budget of a policy learner. The same
 controls apply to IPW, ODRL, and AIPW because all three methods pass a signed
-cluster score to the chosen policy learner.
+cluster score to the chosen policy learner. Start with the defaults and change
+the settings for the learner you use. For example, \code{tree_depth = 1} gives a
+rule with at most one split, and a smaller \code{bandwidth} makes a kernel rule
+respond to more local differences between cluster profiles.
 }
 \details{
 Trees optimize the empirical binary decision criterion exactly within the
@@ -87,14 +90,19 @@ constant decisions. With multiple features it uses the optional package
 
 The kernel learner maximizes the empirical signed score over the unit ball
 of a Gaussian reproducing kernel Hilbert space. Its score is globally bounded
-by one. Neural fitting uses the same bounded hinge objective with a quadratic
-penalty. Neural convergence describes a local numerical solution; its global
+by one. Bounded hinge fitting favors scores with the same sign as the cluster
+score, with more weight on clusters whose scores have larger magnitudes.
+Neural fitting uses this objective with a quadratic penalty on its parameters.
+Neural convergence describes a local numerical solution; its global
 optimization gap is unknown. Controls specify a single configuration, so
 choosing them from data requires separate validation data or nested fitting.
 }
 \examples{
+# Start with the defaults, or choose a simpler tree.
 cwtr_control()
 cwtr_control(tree_depth = 1, min_leaf = 10)
+
+# Change settings only for the learner you plan to use.
 cwtr_control(bandwidth = 0.5)
 cwtr_control(neural_hidden = 12, neural_restarts = 5, seed = 2026)
 }

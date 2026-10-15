@@ -1,20 +1,15 @@
-# Convert member records to a cluster-wide decision problem.
+# Start with member records and recommend a treatment for each whole cluster.
 library(CWTR)
 
+# 1. Split by cluster so all its members stay together.
 study <- cwtr_simulate(n_clusters = 180, design = "randomized", seed = 301)
+member_split <- cwtr_split(study$members, cluster = "id", seed = 302)
 
-# Split member records by cluster so every member stays with their cluster.
-split_members <- cwtr_split(
-  study$members,
-  cluster = "id",
-  proportion = 0.7,
-  seed = 302
-)
-stopifnot(!any(split_members$train$id %in% split_members$test$id))
-
-aggregate_members <- function(members) {
+# 2. Average the outcomes and summarize the baseline member characteristics.
+# This helper applies the same aggregation to training and evaluation records.
+aggregate_members <- function(member_data) {
   cwtr_aggregate(
-    members,
+    member_data,
     cluster = "id",
     treatment = "treatment",
     outcome = "outcome",
@@ -23,32 +18,39 @@ aggregate_members <- function(members) {
     summaries = c("mean", "sd")
   )
 }
-training <- aggregate_members(split_members$train)
-evaluation <- aggregate_members(split_members$test)
-print(head(training))
 
-# Means and standard deviations summarize the members' baseline composition.
-# The learned treatment still applies to everyone in a cluster.
-fit <- cwtr(
+training_data <- aggregate_members(member_split$train)
+evaluation_data <- aggregate_members(member_split$test)
+print(head(training_data))
+
+# 3. Use the cluster profile to learn one common decision.
+# The individual target weights cluster means in proportion to baseline size.
+treatment_rule <- cwtr(
   outcome ~ x1 + x2 + member_x_mean + member_x_sd,
-  data = training,
-  cluster = "id",
+  data = training_data,
   method = "AIPW",
   propensity = 0.5,
   target = "individual",
   size = "n"
 )
+rule_summary <- summary(treatment_rule)
+print(rule_summary)
 
-print(summary(fit))
-print(head(data.frame(
-  id = evaluation$id,
-  members = evaluation$n,
-  recommended_treatment = predict(fit, evaluation)
-)))
-print(cwtr_value(
-  fit,
-  newdata = evaluation,
+# 4. Predict the common treatment for each evaluation cluster.
+recommendations <- predict(treatment_rule, newdata = evaluation_data)
+recommendation_table <- data.frame(
+  cluster = evaluation_data$id,
+  members = evaluation_data$n,
+  recommended_treatment = recommendations
+)
+print(head(recommendation_table))
+
+# 5. Evaluate the mean outcome for a typical individual under this rule.
+policy_value <- cwtr_value(
+  treatment_rule,
+  newdata = evaluation_data,
   propensity = 0.5,
   target = "individual",
   size = "n"
-))
+)
+print(policy_value)

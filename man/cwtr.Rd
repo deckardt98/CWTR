@@ -35,9 +35,11 @@ covariates when data also contain outcome-derived or simulation-truth columns.}
 
 \item{treatment}{Name of the binary common-treatment column.}
 
-\item{method}{\code{"ODRL"}, \code{"AIPW"}, or \code{"IPW"}, ignoring case.}
+\item{method}{How to construct the learning score. Choose \code{"ODRL"}
+(default), \code{"AIPW"}, or \code{"IPW"}, ignoring case.}
 
-\item{learner}{\code{"tree"}, \code{"kernel"}, \code{"linear"}, or \code{"neural"}.
+\item{learner}{The form of the treatment rule. Choose \code{"tree"} (default),
+\code{"kernel"}, \code{"linear"}, or \code{"neural"}.
 Trees and one-variable thresholds use native enumeration. Multivariable
 affine rules require the optional package \strong{highs}. The kernel learner
 solves a bounded Gaussian RKHS problem; the neural learner has a bounded
@@ -97,10 +99,11 @@ Use \code{\link[=predict.cwtr_fit]{predict.cwtr_fit()}}, \code{\link[=summary.cw
 \description{
 Learns one common treatment from each cluster's baseline profile. Each
 row of \code{data} must represent one cluster, and the outcome must be its
-mean member outcome. Start with \code{\link[=cwtr_aggregate]{cwtr_aggregate()}} when data contain
-individual member records. The default ODRL method uses a marginal
-outcome regression and a treatment propensity regression, cross-fitted
-across clusters, followed by a shallow treatment tree.
+mean member outcome. Use \code{\link[=cwtr_aggregate]{cwtr_aggregate()}} to prepare member records.
+By default, the function fits ODRL and a small decision tree. It first
+predicts treatment and outcome from baseline variables, leaving each
+cluster out of the models used for its predictions. It then uses the
+residuals to learn which treatment to recommend.
 }
 \details{
 IPW constructs a score from inverse-probability-weighted observed rewards.
@@ -112,11 +115,11 @@ greater treatment overlap, so its best restricted rule can differ from
 AIPW's when assignment probabilities vary.
 
 Default nuisance models are linear outcome regressions and logistic
-propensity regression. Cross-fitting removes each prediction's cluster
-from nuisance training. It does not ensure correct model specification.
-For observational data, include sufficient baseline information for
-treatment exchangeability and use external flexible predictions when
-needed. Policy predictions are decisions, not treatment-effect estimates.
+propensity regression. Cross-fitting fits these models on other clusters
+before predicting the held-out clusters. Their accuracy depends on the
+chosen variables and model forms. For observational data, include baseline
+confounders and supply external flexible predictions when needed.
+Predictions from the fitted rule are treatment recommendations.
 
 The fitted criterion is a training objective. Evaluate policy value on
 independent clusters with \code{\link[=cwtr_value]{cwtr_value()}}. Choose policy controls before

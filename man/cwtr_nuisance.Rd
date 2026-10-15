@@ -2,7 +2,7 @@
 % Please edit documentation in R/nuisance.R
 \name{cwtr_nuisance}
 \alias{cwtr_nuisance}
-\title{Supply external nuisance predictions}
+\title{Supply predictions from external models}
 \usage{
 cwtr_nuisance(
   pi = NULL,
@@ -16,27 +16,27 @@ cwtr_nuisance(
 \arguments{
 \item{pi}{Probability of the positive treatment, strictly between 0 and 1.}
 
-\item{m}{Marginal mean cluster outcome given baseline covariates, for ODRL.}
+\item{m}{Mean cluster outcome given baseline covariates, averaged over
+treatment assignment. ODRL uses this marginal mean to center outcomes.}
 
 \item{mu1, mu0}{Mean cluster outcome under the positive and negative
-treatments, respectively, for AIPW.}
+treatments, respectively. AIPW uses these two arm-specific means.}
 
 \item{fold_id}{Optional identifiers of the folds used to obtain predictions.}
 
 \item{out_of_fold}{Set to \code{TRUE} when predictions were fitted without their
-evaluation clusters, or are known functions. This records the user's
-declaration; the package cannot verify how external models were trained.}
+evaluation clusters, or are known functions. This flag records your
+declaration about how the external predictions were obtained.}
 }
 \value{
-A \code{cwtr_nuisance} list. Unspecified components are estimated by
-\code{\link[=cwtr]{cwtr()}} only when required by the selected method.
+A \code{cwtr_nuisance} list. \code{\link[=cwtr]{cwtr()}} estimates any missing predictions
+needed by the selected method.
 }
 \description{
-Predictions must have one entry per cluster in exactly the order used
-by \code{\link[=cwtr]{cwtr()}}. Estimate them without using the outcomes or treatments in
-their held-out clusters. Known functions from a simulation may also be
-supplied. All outcome predictions use the original outcome scale,
-including when \code{maximize = FALSE}.
+Supply one prediction per cluster, in the same order as the data passed
+to \code{\link[=cwtr]{cwtr()}}. Fit each model using clusters outside the prediction fold,
+or supply known functions from a simulation. Outcome predictions use the
+original outcome scale, including when \code{maximize = FALSE}.
 }
 \examples{
 dat <- cwtr_simulate(40, seed = 1)$clusters

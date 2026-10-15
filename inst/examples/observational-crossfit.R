@@ -1,81 +1,116 @@
-# Learn from observational assignment with external nuisance cross-fitting.
-# Replace the base R regressions with your preferred prediction tools.
+# Use external nuisance regressions for a simulated observational study.
+# The same fold structure works with other regression tools.
 library(CWTR)
 
+# 1. Separate policy development from value evaluation.
 study <- cwtr_simulate(n_clusters = 300, design = "observational", seed = 201)
-split <- cwtr_split(study$clusters, cluster = "id", proportion = 0.7, seed = 202)
-training <- split$train
+data_split <- cwtr_split(study$clusters, cluster = "id", seed = 202)
+training_data <- data_split$train
+evaluation_data <- data_split$test
 
+# 2. Allocate one held-out prediction of each kind to every training cluster.
 set.seed(203)
-fold_id <- sample(rep(1:5, length.out = nrow(training)))
-pi <- m <- mu1 <- mu0 <- rep(NA_real_, nrow(training))
+number_of_clusters <- nrow(training_data)
+fold_id <- rep(1:5, length.out = number_of_clusters)
+fold_id <- sample(fold_id)
 
-# Each cluster's predictions come from models fitted outside its whole fold.
+treatment_probability <- rep(NA_real_, number_of_clusters)
+marginal_outcome <- rep(NA_real_, number_of_clusters)
+positive_outcome <- rep(NA_real_, number_of_clusters)
+other_outcome <- rep(NA_real_, number_of_clusters)
+
+# 3. Fit on the other folds and predict the held-out clusters.
 for (fold in sort(unique(fold_id))) {
   held_out <- fold_id == fold
-  nuisance_train <- training[!held_out, ]
-  nuisance_test <- training[held_out, ]
+  nuisance_training_data <- training_data[!held_out, ]
+  nuisance_prediction_data <- training_data[held_out, ]
 
-  propensity_fit <- glm(
+  propensity_model <- glm(
     treatment ~ x1 + x2,
-    data = nuisance_train,
+    data = nuisance_training_data,
     family = binomial()
   )
-  marginal_fit <- lm(
+  marginal_model <- lm(
     outcome ~ x1 + x2 + I(x1^2) + I(x2^2) + x1:x2 + n,
-    data = nuisance_train
-  )
-  positive_fit <- lm(
-    outcome ~ x1 + x2 + n,
-    data = nuisance_train[nuisance_train$treatment == 1, ]
-  )
-  other_fit <- lm(
-    outcome ~ x1 + x2 + n,
-    data = nuisance_train[nuisance_train$treatment == 0, ]
+    data = nuisance_training_data
   )
 
-  pi[held_out] <- predict(propensity_fit, nuisance_test, type = "response")
-  m[held_out] <- predict(marginal_fit, nuisance_test)
-  mu1[held_out] <- predict(positive_fit, nuisance_test)
-  mu0[held_out] <- predict(other_fit, nuisance_test)
+  positive_arm <- nuisance_training_data$treatment == 1
+  positive_model <- lm(
+    outcome ~ x1 + x2 + n,
+    data = nuisance_training_data[positive_arm, ]
+  )
+  other_model <- lm(
+    outcome ~ x1 + x2 + n,
+    data = nuisance_training_data[!positive_arm, ]
+  )
+
+  treatment_probability[held_out] <- predict(
+    propensity_model,
+    newdata = nuisance_prediction_data,
+    type = "response"
+  )
+  marginal_outcome[held_out] <- predict(
+    marginal_model,
+    newdata = nuisance_prediction_data
+  )
+  positive_outcome[held_out] <- predict(
+    positive_model,
+    newdata = nuisance_prediction_data
+  )
+  other_outcome[held_out] <- predict(
+    other_model,
+    newdata = nuisance_prediction_data
+  )
 }
 
-# Inspect overlap before applying any chosen stabilization to external pi.
-print(range(pi))
-clipped <- pi < 0.01 | pi > 0.99
+# 4. Examine overlap and apply the chosen bounds to external probabilities.
+# CWTR uses external probabilities as supplied.
+print(range(treatment_probability))
+clipped <- treatment_probability < 0.01 | treatment_probability > 0.99
 print(sum(clipped))
-pi <- pmin(0.99, pmax(0.01, pi))
+treatment_probability <- pmax(0.01, treatment_probability)
+treatment_probability <- pmin(0.99, treatment_probability)
 
-external <- cwtr_nuisance(
-  pi = pi,
-  m = m,
-  mu1 = mu1,
-  mu0 = mu0,
+nuisance_predictions <- cwtr_nuisance(
+  pi = treatment_probability,
+  m = marginal_outcome,
+  mu1 = positive_outcome,
+  mu0 = other_outcome,
   fold_id = fold_id,
   out_of_fold = TRUE
 )
 
-# Keep estimated probabilities in nuisance$pi. The propensity argument is
-# reserved for known trial probabilities and bypasses probability fitting.
-methods <- c("IPW", "ODRL", "AIPW")
-fits <- setNames(lapply(methods, function(method) {
-  cwtr(
+# 5. Pass these predictions to each direct learner.
+# Estimated probabilities belong in nuisance$pi. The propensity argument
+# supplies known probabilities from a trial design.
+method_names <- c("IPW", "ODRL", "AIPW")
+fitted_rules <- list()
+
+for (method_name in method_names) {
+  fitted_rules[[method_name]] <- cwtr(
     outcome ~ x1 + x2,
-    data = training,
-    method = method,
+    data = training_data,
+    method = method_name,
     learner = "kernel",
-    nuisance = external,
+    nuisance = nuisance_predictions,
     fold_id = fold_id,
     control = cwtr_control(bandwidth = 1, seed = 203)
   )
-}), methods)
+}
 
-print(lapply(fits, function(fit) head(predict(fit, split$test))))
+# 6. Evaluate on independent clusters with fresh nuisance predictions.
+# CWTR uses its default regressions for evaluation here. Supply external
+# evaluation predictions when the analysis needs other regression models.
+policy_values <- list()
 
-# Evaluation builds new nuisance predictions on independent test clusters.
-# For a real analysis, specify nuisance models adequate for confounding
-# adjustment and inspect their overlap and fit on the evaluation population.
-values <- lapply(fits, function(fit) {
-  cwtr_value(fit, newdata = split$test, method = "AIPW")
-})
-print(values)
+for (method_name in method_names) {
+  treatment_rule <- fitted_rules[[method_name]]
+  policy_values[[method_name]] <- cwtr_value(
+    treatment_rule,
+    newdata = evaluation_data,
+    method = "AIPW"
+  )
+}
+
+print(policy_values)

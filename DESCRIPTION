@@ -1,20 +1,21 @@
 Package: CWTR
 Type: Package
 Title: Direct Learning of Cluster-Wide Treatment Rules
-Version: 0.1.0
+Version: 0.1.1
 Authors@R: c(
     person("Jiaqi", "Tong", email = "jiaqi.tong@yale.edu",
            role = c("aut", "cre"),
            comment = c(ORCID = "0009-0005-8922-3386")),
     person("Fan", "Li", role = "aut"))
-Description: Learns one common treatment decision for each cluster using
-    inverse probability weighting, augmented inverse probability weighting,
-    or orthogonal double residual learning. Supports cluster and individual
-    welfare targets, cluster-level cross-fitting, known randomization
-    probabilities, member-data aggregation, bounded kernel and neural
-    policies, interpretable trees and affine rules, and independent policy
-    value evaluation. Implements methods from the unpublished manuscript
-    'Optimal cluster-wide treatment rules' by Tong and Li.
+Description: Uses baseline characteristics to choose one common treatment
+    for each cluster. Provides inverse probability weighting, orthogonal
+    double residual learning, and augmented inverse probability weighting
+    through one interface. Includes helpers to prepare member records,
+    fit regressions on separate folds of clusters, and evaluate a learned
+    rule on independent clusters. Rules can take the form of a small tree,
+    an affine boundary, a Gaussian kernel score, or a neural network.
+    Implements methods from the unpublished manuscript 'Optimal cluster-wide
+    treatment rules' by Tong and Li.
 License: file LICENSE
 Encoding: UTF-8
 Language: en-US
