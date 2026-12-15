@@ -4,16 +4,28 @@
 
 CWTR helps researchers learn which clinics, schools, households, or other groups should receive a treatment. It uses baseline characteristics to recommend one of two treatments for everyone in each cluster. Three direct learning methods, IPW, ODRL, and AIPW, share the same fitting and prediction interface.
 
-This is a private research package accompanying an unpublished manuscript. Access is restricted to authorized collaborators.
+This package accompanies *Estimating optimal cluster-wide treatment rules* by Jiaqi Tong and Fan Li. The [methods guide](vignettes/methods.Rmd) describes the estimators, and the [worked examples](inst/examples) use simulated data.
 
 ## Install
 
-With access to the private repository and GitHub authentication configured in your R environment, run
+To install CWTR from GitHub, run
 
 ```r
 install.packages("remotes")
 remotes::install_github("deckardt98/CWTR")
 ```
+
+## Reproduce the examples
+
+Run the following commands from the root of a downloaded copy of this repository after installing CWTR.
+
+```r
+source("inst/examples/randomized-trial.R", echo = TRUE)
+source("inst/examples/observational-crossfit.R", echo = TRUE)
+source("inst/examples/member-data.R", echo = TRUE)
+```
+
+The first example compares all three methods on the same simulated trial. The second uses cross-fitted nuisance predictions in an observational study. The third starts with individual records and constructs cluster summaries.
 
 ## Try a complete analysis
 
@@ -152,4 +164,4 @@ Choose features and tuning parameters using development clusters, then evaluate 
 
 Use `help(package = "CWTR")` for the function reference. To open the guides with `vignette("getting-started", package = "CWTR")`, install with `build_vignettes = TRUE` and have `knitr`, `rmarkdown`, and Pandoc available.
 
-The earlier [`odrlITR`](https://github.com/deckardt98/odrlITR) package informed this implementation. Examples use simulated data. Manuscript files and study data are maintained outside this repository.
+The earlier [`odrlITR`](https://github.com/deckardt98/odrlITR) package informed this implementation. The paper’s simulation scripts, school data, and application-specific analysis code are maintained separately.

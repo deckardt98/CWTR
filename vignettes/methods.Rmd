@@ -243,4 +243,4 @@ The reported value remains in the original outcome units even if the rule was fi
 
 # Read the implementation
 
-`cwtr_score()` contains the three score formulas, and `cwtr_value()` contains the value and influence calculations. `CODE_GUIDE.md` gives a reading order through these functions, the cross-fitting loop, and the policy learners, with examples of inspecting a fitted object. The implementation accompanies the unpublished manuscript in this private research project.
+`cwtr_score()` contains the three score formulas, and `cwtr_value()` contains the value and influence calculations. `CODE_GUIDE.md` gives a reading order through these functions, the cross-fitting loop, and the policy learners, with examples of inspecting a fitted object.

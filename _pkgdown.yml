@@ -14,4 +14,3 @@ articles:
   - getting-started
   - methods
 # Build documentation locally with pkgdown::build_site().
-# The repository and generated site remain private until authorized for release.

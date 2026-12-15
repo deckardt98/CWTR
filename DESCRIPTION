@@ -14,8 +14,9 @@ Description: Uses baseline characteristics to choose one common treatment
     fit regressions on separate folds of clusters, and evaluate a learned
     rule on independent clusters. Rules can take the form of a small tree,
     an affine boundary, a Gaussian kernel score, or a neural network.
-    Implements methods from the unpublished manuscript 'Optimal cluster-wide
-    treatment rules' by Tong and Li.
+    Implements methods from 'Estimating optimal cluster-wide treatment
+    rules' by Jiaqi Tong and Fan Li.
+URL: https://github.com/deckardt98/CWTR
 License: file LICENSE
 Encoding: UTF-8
 Language: en-US

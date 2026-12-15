@@ -150,4 +150,4 @@ head(policy_value$influence)
 
 In `value.R`, follow the recommended actions, augmented outcomes, weighted mean, and influence values in that order. The estimate describes the mean outcome under the rule. The influence values support its cluster-level standard error. Evaluation clusters are independent of policy development, including selection of features and tuning parameters.
 
-The fitted object retains training records. Keep saved objects under the study's permissions for access to data, and keep this unpublished package within the private collaboration.
+The fitted object retains training records. Apply the same access restrictions to saved objects as to the original study data.

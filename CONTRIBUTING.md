@@ -2,7 +2,7 @@
 
 CWTR is research software for learning one treatment decision per cluster. Favor code that another researcher can read, check against the statistical formulas, and adapt for an analysis.
 
-This repository accompanies an unpublished manuscript. Keep contributions and review discussions within the private collaboration. Manuscript files, study data, and credentials belong outside the package repository.
+Use simulated data for examples and bug reports. Keep manuscript files, study data, and credentials outside the package repository.
 
 ## Start with a small example
 
@@ -28,4 +28,4 @@ Tests should answer a useful question about the change. For a score calculation,
 
 Describe the question a function answers, the data it expects, and what its output means. Introduce technical terms when they become useful. Use seeded simulations and explicit baseline formulas in examples. Distinguish the score used to fit a rule from its value on independent evaluation clusters.
 
-Submit a pull request to the private repository with the problem, the resulting behavior, and the checks performed. Include a short example for a new argument or function.
+Submit a pull request describing the problem, the resulting behavior, and the checks performed. Include a short example for a new argument or function.

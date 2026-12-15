@@ -13,9 +13,15 @@ and obtain recommendations with \code{\link[=predict.cwtr_fit]{predict.cwtr_fit(
 on independent clusters.
 }
 \details{
-The methods accompany the unpublished manuscript \emph{Optimal cluster-wide
-treatment rules} by Jiaqi Tong and Fan Li. This development package and
-its documentation are private.
+The methods accompany \emph{Estimating optimal cluster-wide treatment rules}
+by Jiaqi Tong and Fan Li.
+}
+\seealso{
+Useful links:
+\itemize{
+  \item \url{https://github.com/deckardt98/CWTR}
+}
+
 }
 \author{
 \strong{Maintainer}: Jiaqi Tong \email{jiaqi.tong@yale.edu} (\href{https://orcid.org/0009-0005-8922-3386}{ORCID})

@@ -1,9 +1,9 @@
 Copyright (c) 2026 Jiaqi Tong and Fan Li. All rights reserved.
 
-CWTR is private, unpublished research software. Access to this repository
-does not grant permission to redistribute, publish, sublicense, or disclose
-the software, documentation, or unpublished methodology. Obtain permission
-from the authors before sharing any part of this package.
+Access to this repository does not grant permission to redistribute,
+publish, sublicense, or disclose the software, documentation, or unpublished
+methodology. Obtain permission from the authors before sharing any part of
+this package.
 
 This notice applies to original CWTR materials. Components adapted from
 odrlITR retain their MIT license as recorded in inst/COPYRIGHTS. Those

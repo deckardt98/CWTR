@@ -6,9 +6,8 @@
 #' [cwtr_aggregate()] for member records and [cwtr_value()] for evaluation
 #' on independent clusters.
 #'
-#' The methods accompany the unpublished manuscript *Optimal cluster-wide
-#' treatment rules* by Jiaqi Tong and Fan Li. This development package and
-#' its documentation are private.
+#' The methods accompany *Estimating optimal cluster-wide treatment rules*
+#' by Jiaqi Tong and Fan Li.
 #' @importFrom stats predict
 #' @importFrom utils head tail
 #' @keywords internal
